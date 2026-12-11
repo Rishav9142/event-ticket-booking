@@ -21,3 +21,16 @@ model User {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 }
+
+model Event {
+  id             String   @id @default(uuid())
+  eventCode      String   @unique
+  name           String
+  venue          String
+  category       String
+  startsAt       DateTime
+  ticketPrice    Decimal  @db.Decimal(10, 2)
+  seatsAvailable Int
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
