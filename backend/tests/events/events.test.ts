@@ -7,7 +7,7 @@ import { UserRole } from "../../src/generated/prisma/enums";
 import { prisma } from "../../src/lib/prisma";
 
 const suffix = randomUUID();
-const eventCodePrefix = `TEST-${suffix}-`;
+const eventCodePrefix = `TEST-${suffix.toUpperCase()}-`;
 const adminEmail = `event-admin-${suffix}@example.com`;
 const userEmail = `event-user-${suffix}@example.com`;
 const jwtSecret = process.env.JWT_SECRET;

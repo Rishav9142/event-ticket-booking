@@ -1,10 +1,12 @@
 import express from "express";
 import authRouter from "./routes/auth";
+import eventsRouter from "./routes/events";
 
 const app = express();
 
 app.use(express.json());
 app.use("/api/auth", authRouter);
+app.use("/api/events", eventsRouter);
 
 app.get("/api/health", (_req, res) => {
   res.status(200).json({ status: "ok" });
