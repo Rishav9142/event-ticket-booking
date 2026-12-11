@@ -1,10 +1,11 @@
 import { Router } from "express";
 import bcrypt from "bcryptjs";
+import jwt from "jsonwebtoken";
 import { z } from "zod";
 import { Prisma } from "../generated/prisma/client";
 import { prisma } from "../lib/prisma";
 
-const registerSchema = z.object({
+const credentialsSchema = z.object({
   email: z.string().trim().email().max(254),
   password: z
     .string()
@@ -15,7 +16,7 @@ const registerSchema = z.object({
 const authRouter = Router();
 
 authRouter.post("/register", async (req, res, next) => {
-  const parsed = registerSchema.safeParse(req.body);
+  const parsed = credentialsSchema.safeParse(req.body);
 
   if (!parsed.success) {
     return res.status(400).json({
@@ -48,6 +49,55 @@ authRouter.post("/register", async (req, res, next) => {
       return res.status(409).json({ error: "Email is already registered" });
     }
 
+    return next(error);
+  }
+});
+
+authRouter.post("/login", async (req, res, next) => {
+  const parsed = credentialsSchema.safeParse(req.body);
+
+  if (!parsed.success) {
+    return res.status(400).json({
+      error: "Invalid login details",
+      details: parsed.error.issues.map((issue) => ({
+        field: issue.path.join("."),
+        message: issue.message
+      }))
+    });
+  }
+
+  const jwtSecret = process.env.JWT_SECRET;
+  if (!jwtSecret) {
+    return next(new Error("JWT_SECRET is not configured"));
+  }
+
+  try {
+    const email = parsed.data.email.toLowerCase();
+    const user = await prisma.user.findUnique({ where: { email } });
+
+    if (
+      !user ||
+      !(await bcrypt.compare(parsed.data.password, user.passwordHash))
+    ) {
+      return res.status(401).json({ error: "Invalid email or password" });
+    }
+
+    const token = jwt.sign(
+      { role: user.role },
+      jwtSecret,
+      {
+        algorithm: "HS256",
+        expiresIn: "1h",
+        subject: user.id
+      }
+    );
+
+    return res.status(200).json({
+      token,
+      tokenType: "Bearer",
+      expiresIn: 3600
+    });
+  } catch (error) {
     return next(error);
   }
 });
