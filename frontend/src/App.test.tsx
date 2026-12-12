@@ -528,6 +528,82 @@ describe("authentication", () => {
     );
   });
 
+  it("allows admins to update and delete events", async () => {
+    const user = userEvent.setup();
+    const adminToken = tokenForRole("ADMIN");
+    const originalEvent = eventFixture();
+    const updatedEvent = {
+      ...originalEvent,
+      name: "Jazz Under the Stars: Updated"
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        mockResponse({
+          token: adminToken,
+          tokenType: "Bearer",
+          expiresIn: 3600
+        })
+      )
+      .mockResolvedValueOnce(mockResponse([originalEvent]))
+      .mockResolvedValueOnce(mockResponse(updatedEvent))
+      .mockResolvedValueOnce(mockResponse(undefined, 204));
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("confirm", vi.fn(() => true));
+
+    render(<App />);
+    await user.type(screen.getByLabelText(/email/i), "admin@example.com");
+    await user.type(screen.getByLabelText(/password/i), "long-password-123");
+    await user.click(screen.getByRole("button", { name: /^sign in$/i }));
+    await screen.findByText(originalEvent.name);
+    await user.click(screen.getByRole("button", { name: /admin tools/i }));
+
+    await user.click(
+      screen.getByRole("button", { name: `Edit ${originalEvent.name}` })
+    );
+    const nameInput = screen.getByLabelText(
+      `Event name for ${originalEvent.name}`
+    );
+    await user.clear(nameInput);
+    await user.type(nameInput, updatedEvent.name);
+    await user.click(screen.getByRole("button", { name: /save event/i }));
+
+    expect(await screen.findByText(/event updated/i)).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      `/api/events/${originalEvent.id}`,
+      expect.objectContaining({
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${adminToken}`
+        },
+        body: JSON.stringify({
+          eventCode: originalEvent.eventCode,
+          name: updatedEvent.name,
+          venue: originalEvent.venue,
+          category: originalEvent.category,
+          startsAt: originalEvent.startsAt,
+          ticketPrice: Number(originalEvent.ticketPrice),
+          seatsAvailable: originalEvent.seatsAvailable
+        })
+      })
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: `Delete ${updatedEvent.name}` })
+    );
+    expect(await screen.findByText(/event deleted/i)).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      `/api/events/${originalEvent.id}`,
+      {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${adminToken}` }
+      }
+    );
+    expect(window.confirm).toHaveBeenCalled();
+  });
+
   it("does not show admin controls to regular users", async () => {
     const user = userEvent.setup();
     const fetchMock = vi
