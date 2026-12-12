@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
@@ -132,6 +132,78 @@ describe("authentication", () => {
     expect(
       await screen.findByText(/event service is unavailable/i)
     ).toBeInTheDocument();
+  });
+
+  it("searches events by name, venue, category, date range, and price range", async () => {
+    const user = userEvent.setup();
+    const matchingEvent = {
+      id: "event-jazz",
+      eventCode: "JAZZ-2027",
+      name: "Jazz Under the Stars",
+      venue: "Riverside Hall",
+      category: "music",
+      startsAt: "2027-01-15T19:00:00.000Z",
+      ticketPrice: "45.00",
+      seatsAvailable: 32
+    };
+    const otherEvent = {
+      ...matchingEvent,
+      id: "event-other",
+      eventCode: "OTHER-2027",
+      name: "Other Live Show",
+      venue: "Different Hall"
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        mockResponse({
+          token: "signed-test-token",
+          tokenType: "Bearer",
+          expiresIn: 3600
+        })
+      )
+      .mockResolvedValueOnce(mockResponse([matchingEvent, otherEvent]))
+      .mockResolvedValueOnce(mockResponse([matchingEvent]));
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<App />);
+    await user.type(screen.getByLabelText(/email/i), "sam@example.com");
+    await user.type(screen.getByLabelText(/password/i), "long-password-123");
+    await user.click(screen.getByRole("button", { name: /^sign in$/i }));
+    await screen.findByText("Other Live Show");
+
+    await user.type(screen.getByLabelText(/event name/i), "Jazz");
+    await user.type(screen.getByLabelText(/venue/i), "Riverside");
+    await user.selectOptions(screen.getByLabelText(/category/i), "music");
+    fireEvent.change(screen.getByLabelText(/start date/i), {
+      target: { value: "2027-01-01" }
+    });
+    fireEvent.change(screen.getByLabelText(/end date/i), {
+      target: { value: "2027-01-31" }
+    });
+    await user.type(screen.getByLabelText(/minimum price/i), "20");
+    await user.type(screen.getByLabelText(/maximum price/i), "80");
+    await user.click(screen.getByRole("button", { name: /search events/i }));
+
+    expect(await screen.findByText("Jazz Under the Stars")).toBeInTheDocument();
+    expect(screen.queryByText("Other Live Show")).not.toBeInTheDocument();
+
+    const searchUrl = new URL(String(fetchMock.mock.calls[2][0]), "http://localhost");
+    expect(searchUrl.pathname).toBe("/api/events/search");
+    expect(searchUrl.searchParams.get("name")).toBe("Jazz");
+    expect(searchUrl.searchParams.get("venue")).toBe("Riverside");
+    expect(searchUrl.searchParams.get("category")).toBe("music");
+    expect(searchUrl.searchParams.get("startDate")).toBe(
+      "2027-01-01T00:00:00.000Z"
+    );
+    expect(searchUrl.searchParams.get("endDate")).toBe(
+      "2027-01-31T23:59:59.999Z"
+    );
+    expect(searchUrl.searchParams.get("minPrice")).toBe("20");
+    expect(searchUrl.searchParams.get("maxPrice")).toBe("80");
+    expect(fetchMock.mock.calls[2][1]).toMatchObject({
+      headers: { Authorization: "Bearer signed-test-token" }
+    });
   });
 
   it("shows a clear error when authentication is rejected", async () => {
