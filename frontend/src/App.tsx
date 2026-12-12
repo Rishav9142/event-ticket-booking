@@ -18,6 +18,26 @@ interface EventSummary {
   seatsAvailable: number;
 }
 
+interface EventFilters {
+  name: string;
+  venue: string;
+  category: string;
+  startDate: string;
+  endDate: string;
+  minPrice: string;
+  maxPrice: string;
+}
+
+const emptyEventFilters: EventFilters = {
+  name: "",
+  venue: "",
+  category: "",
+  startDate: "",
+  endDate: "",
+  minPrice: "",
+  maxPrice: ""
+};
+
 function isEventSummary(value: unknown): value is EventSummary {
   return (
     isApiPayload(value) &&
@@ -67,6 +87,8 @@ function App() {
   const [events, setEvents] = useState<EventSummary[]>([]);
   const [isLoadingEvents, setIsLoadingEvents] = useState(false);
   const [eventsError, setEventsError] = useState("");
+  const [eventFilters, setEventFilters] =
+    useState<EventFilters>(emptyEventFilters);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -148,6 +170,69 @@ function App() {
     setNotice("");
   }
 
+  async function handleEventSearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const token = localStorage.getItem("event-ticket-token");
+    if (!token) {
+      setEventsError("Your session has expired. Please sign in again.");
+      return;
+    }
+
+    const query = new URLSearchParams();
+    if (eventFilters.name.trim()) query.set("name", eventFilters.name.trim());
+    if (eventFilters.venue.trim()) query.set("venue", eventFilters.venue.trim());
+    if (eventFilters.category) query.set("category", eventFilters.category);
+    if (eventFilters.startDate) {
+      query.set(
+        "startDate",
+        `${eventFilters.startDate}T00:00:00.000Z`
+      );
+    }
+    if (eventFilters.endDate) {
+      query.set(
+        "endDate",
+        `${eventFilters.endDate}T23:59:59.999Z`
+      );
+    }
+    if (eventFilters.minPrice) query.set("minPrice", eventFilters.minPrice);
+    if (eventFilters.maxPrice) query.set("maxPrice", eventFilters.maxPrice);
+
+    setEventsError("");
+    setIsLoadingEvents(true);
+
+    try {
+      const queryString = query.toString();
+      const response = await fetch(
+        queryString
+          ? `/api/events/search?${queryString}`
+          : "/api/events/search",
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      const payload = await readApiPayload(response);
+      if (!Array.isArray(payload) || !payload.every(isEventSummary)) {
+        throw new Error("The server returned an invalid events response.");
+      }
+      setEvents(payload);
+    } catch (caughtError) {
+      setEventsError(
+        caughtError instanceof TypeError
+          ? "Could not search events. Please try again."
+          : caughtError instanceof Error
+            ? caughtError.message
+            : "Could not search events. Please try again."
+      );
+    } finally {
+      setIsLoadingEvents(false);
+    }
+  }
+
+  function updateEventFilter(
+    field: keyof EventFilters,
+    value: string
+  ) {
+    setEventFilters((current) => ({ ...current, [field]: value }));
+  }
+
   function switchMode(nextMode: AuthMode) {
     setMode(nextMode);
     setError("");
@@ -191,6 +276,129 @@ function App() {
                 Discover live music, shows, and experiences worth sharing.
               </p>
             </div>
+
+            <form
+              className="mb-8 grid gap-4 rounded-2xl border border-white/10 bg-white/[0.04] p-5 sm:grid-cols-2 lg:grid-cols-4"
+              onSubmit={handleEventSearch}
+            >
+              <label className="block">
+                <span className="mb-2 block text-sm font-medium text-slate-200">
+                  Event name
+                </span>
+                <input
+                  className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2.5 text-sm text-white outline-none focus:border-violet-300"
+                  onChange={(event) =>
+                    updateEventFilter("name", event.target.value)
+                  }
+                  value={eventFilters.name}
+                />
+              </label>
+              <label className="block">
+                <span className="mb-2 block text-sm font-medium text-slate-200">
+                  Venue
+                </span>
+                <input
+                  className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2.5 text-sm text-white outline-none focus:border-violet-300"
+                  onChange={(event) =>
+                    updateEventFilter("venue", event.target.value)
+                  }
+                  value={eventFilters.venue}
+                />
+              </label>
+              <label className="block">
+                <span className="mb-2 block text-sm font-medium text-slate-200">
+                  Category
+                </span>
+                <select
+                  className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2.5 text-sm text-white outline-none focus:border-violet-300"
+                  onChange={(event) =>
+                    updateEventFilter("category", event.target.value)
+                  }
+                  value={eventFilters.category}
+                >
+                  <option value="">All categories</option>
+                  <option value="concert">Concert</option>
+                  <option value="conference">Conference</option>
+                  <option value="music">Music</option>
+                  <option value="sports">Sports</option>
+                  <option value="theatre">Theatre</option>
+                </select>
+              </label>
+              <label className="block">
+                <span className="mb-2 block text-sm font-medium text-slate-200">
+                  Start date
+                </span>
+                <input
+                  className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2.5 text-sm text-white outline-none focus:border-violet-300"
+                  onChange={(event) =>
+                    updateEventFilter("startDate", event.target.value)
+                  }
+                  type="date"
+                  value={eventFilters.startDate}
+                />
+              </label>
+              <label className="block">
+                <span className="mb-2 block text-sm font-medium text-slate-200">
+                  End date
+                </span>
+                <input
+                  className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2.5 text-sm text-white outline-none focus:border-violet-300"
+                  onChange={(event) =>
+                    updateEventFilter("endDate", event.target.value)
+                  }
+                  type="date"
+                  value={eventFilters.endDate}
+                />
+              </label>
+              <label className="block">
+                <span className="mb-2 block text-sm font-medium text-slate-200">
+                  Minimum price
+                </span>
+                <input
+                  className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2.5 text-sm text-white outline-none focus:border-violet-300"
+                  min="0"
+                  onChange={(event) =>
+                    updateEventFilter("minPrice", event.target.value)
+                  }
+                  step="0.01"
+                  type="number"
+                  value={eventFilters.minPrice}
+                />
+              </label>
+              <label className="block">
+                <span className="mb-2 block text-sm font-medium text-slate-200">
+                  Maximum price
+                </span>
+                <input
+                  className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2.5 text-sm text-white outline-none focus:border-violet-300"
+                  min="0"
+                  onChange={(event) =>
+                    updateEventFilter("maxPrice", event.target.value)
+                  }
+                  step="0.01"
+                  type="number"
+                  value={eventFilters.maxPrice}
+                />
+              </label>
+              <div className="flex items-end gap-3 sm:col-span-2 lg:col-span-4">
+                <button
+                  className="rounded-lg bg-violet-300 px-5 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-violet-200 disabled:opacity-60"
+                  disabled={isLoadingEvents}
+                  type="submit"
+                >
+                  {isLoadingEvents ? "Searching..." : "Search events"}
+                </button>
+                <button
+                  className="rounded-lg border border-white/15 px-5 py-2.5 text-sm font-medium text-slate-200 transition hover:border-violet-300"
+                  onClick={() => {
+                    setEventFilters(emptyEventFilters);
+                  }}
+                  type="reset"
+                >
+                  Clear filters
+                </button>
+              </div>
+            </form>
 
             {isLoadingEvents && (
               <p className="rounded-2xl border border-white/10 bg-white/[0.04] p-6 text-slate-300" role="status">
