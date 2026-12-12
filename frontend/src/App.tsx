@@ -183,6 +183,11 @@ function App() {
   const [seatAdditionPending, setSeatAdditionPending] = useState<
     Record<string, boolean>
   >({});
+  const [editingEventId, setEditingEventId] = useState<string | null>(null);
+  const [editingEventDraft, setEditingEventDraft] =
+    useState<EventDraft>(emptyEventDraft);
+  const [isUpdatingEvent, setIsUpdatingEvent] = useState(false);
+  const [deletingEventId, setDeletingEventId] = useState<string | null>(null);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -523,6 +528,117 @@ function App() {
         ...current,
         [event.id]: false
       }));
+    }
+  }
+
+  function startEditingEvent(event: EventSummary) {
+    setEditingEventId(event.id);
+    setEditingEventDraft({
+      eventCode: event.eventCode,
+      name: event.name,
+      venue: event.venue,
+      category: event.category,
+      startsAt: toDateTimeLocal(event.startsAt),
+      ticketPrice: String(event.ticketPrice),
+      seatsAvailable: String(event.seatsAvailable)
+    });
+    setAdminError("");
+    setAdminNotice("");
+  }
+
+  async function updateEvent(
+    submitEvent: FormEvent<HTMLFormElement>,
+    event: EventSummary
+  ) {
+    submitEvent.preventDefault();
+    const token = localStorage.getItem("event-ticket-token");
+    if (!token) {
+      setAdminError("Your session has expired. Please sign in again.");
+      return;
+    }
+
+    setAdminError("");
+    setAdminNotice("");
+    setIsUpdatingEvent(true);
+
+    try {
+      const response = await fetch(`/api/events/${event.id}`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          eventCode: editingEventDraft.eventCode.trim(),
+          name: editingEventDraft.name.trim(),
+          venue: editingEventDraft.venue.trim(),
+          category: editingEventDraft.category,
+          startsAt: new Date(editingEventDraft.startsAt).toISOString(),
+          ticketPrice: Number(editingEventDraft.ticketPrice),
+          seatsAvailable: event.seatsAvailable
+        })
+      });
+      const payload = await readApiPayload(response);
+      if (!isEventSummary(payload)) {
+        throw new Error("The server returned an invalid event response.");
+      }
+
+      setEvents((current) =>
+        current.map((item) => (item.id === event.id ? payload : item))
+      );
+      setEditingEventId(null);
+      setEditingEventDraft(emptyEventDraft);
+      setAdminNotice("Event updated successfully.");
+    } catch (caughtError) {
+      setAdminError(
+        caughtError instanceof TypeError
+          ? "Could not update the event. Please try again."
+          : caughtError instanceof Error
+            ? caughtError.message
+            : "Could not update the event. Please try again."
+      );
+    } finally {
+      setIsUpdatingEvent(false);
+    }
+  }
+
+  async function deleteEvent(event: EventSummary) {
+    if (!window.confirm(`Delete "${event.name}"? This cannot be undone.`)) {
+      return;
+    }
+
+    const token = localStorage.getItem("event-ticket-token");
+    if (!token) {
+      setAdminError("Your session has expired. Please sign in again.");
+      return;
+    }
+
+    setAdminError("");
+    setAdminNotice("");
+    setDeletingEventId(event.id);
+
+    try {
+      const response = await fetch(`/api/events/${event.id}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (!response.ok) {
+        await readApiPayload(response);
+        throw new Error("Could not delete the event.");
+      }
+
+      setEvents((current) => current.filter((item) => item.id !== event.id));
+      setAdminNotice("Event deleted successfully.");
+    } catch (caughtError) {
+      setAdminError(
+        caughtError instanceof TypeError
+          ? "Could not delete the event. Please try again."
+          : caughtError instanceof Error
+            ? caughtError.message
+            : "Could not delete the event. Please try again."
+      );
+    } finally {
+      setDeletingEventId(null);
     }
   }
 
@@ -1255,6 +1371,159 @@ function App() {
                             : "Add seats"}
                         </button>
                       </form>
+                      {editingEventId === event.id ? (
+                        <form
+                            className="mt-5 grid gap-4 border-t border-white/10 pt-5 sm:grid-cols-2"
+                            onSubmit={(submitEvent) =>
+                              void updateEvent(submitEvent, event)
+                            }
+                        >
+                            <label className="block">
+                              <span className="mb-2 block text-sm font-medium text-slate-200">
+                                Event code for {event.name}
+                              </span>
+                              <input
+                                className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2.5 text-sm text-white outline-none focus:border-violet-300"
+                                maxLength={64}
+                                onChange={(inputEvent) =>
+                                  setEditingEventDraft((current) => ({
+                                    ...current,
+                                    eventCode: inputEvent.target.value
+                                  }))
+                                }
+                                required
+                                value={editingEventDraft.eventCode}
+                              />
+                            </label>
+                            <label className="block">
+                              <span className="mb-2 block text-sm font-medium text-slate-200">
+                                Event name for {event.name}
+                              </span>
+                              <input
+                                className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2.5 text-sm text-white outline-none focus:border-violet-300"
+                                maxLength={120}
+                                onChange={(inputEvent) =>
+                                  setEditingEventDraft((current) => ({
+                                    ...current,
+                                    name: inputEvent.target.value
+                                  }))
+                                }
+                                required
+                                value={editingEventDraft.name}
+                              />
+                            </label>
+                            <label className="block">
+                              <span className="mb-2 block text-sm font-medium text-slate-200">
+                                Venue for {event.name}
+                              </span>
+                              <input
+                                className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2.5 text-sm text-white outline-none focus:border-violet-300"
+                                maxLength={160}
+                                onChange={(inputEvent) =>
+                                  setEditingEventDraft((current) => ({
+                                    ...current,
+                                    venue: inputEvent.target.value
+                                  }))
+                                }
+                                required
+                                value={editingEventDraft.venue}
+                              />
+                            </label>
+                            <label className="block">
+                              <span className="mb-2 block text-sm font-medium text-slate-200">
+                                Category for {event.name}
+                              </span>
+                              <input
+                                className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2.5 text-sm text-white outline-none focus:border-violet-300"
+                                maxLength={50}
+                                onChange={(inputEvent) =>
+                                  setEditingEventDraft((current) => ({
+                                    ...current,
+                                    category: inputEvent.target.value
+                                  }))
+                                }
+                                required
+                                value={editingEventDraft.category}
+                              />
+                            </label>
+                            <label className="block">
+                              <span className="mb-2 block text-sm font-medium text-slate-200">
+                                Date and time for {event.name}
+                              </span>
+                              <input
+                                className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2.5 text-sm text-white outline-none focus:border-violet-300"
+                                onChange={(inputEvent) =>
+                                  setEditingEventDraft((current) => ({
+                                    ...current,
+                                    startsAt: inputEvent.target.value
+                                  }))
+                                }
+                                required
+                                step="0.001"
+                                type="datetime-local"
+                                value={editingEventDraft.startsAt}
+                              />
+                            </label>
+                            <label className="block">
+                              <span className="mb-2 block text-sm font-medium text-slate-200">
+                                Ticket price for {event.name}
+                              </span>
+                              <input
+                                className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2.5 text-sm text-white outline-none focus:border-violet-300"
+                                min="0"
+                                onChange={(inputEvent) =>
+                                  setEditingEventDraft((current) => ({
+                                    ...current,
+                                    ticketPrice: inputEvent.target.value
+                                  }))
+                                }
+                                required
+                                step="0.01"
+                                type="number"
+                                value={editingEventDraft.ticketPrice}
+                              />
+                            </label>
+                            <div className="flex flex-wrap items-end gap-3 sm:col-span-2">
+                              <button
+                                className="rounded-lg bg-violet-300 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-violet-200 disabled:opacity-60"
+                                disabled={isUpdatingEvent}
+                                type="submit"
+                              >
+                                {isUpdatingEvent ? "Saving..." : "Save event"}
+                              </button>
+                              <button
+                                className="rounded-lg border border-white/15 px-4 py-2.5 text-sm font-medium text-slate-200 transition hover:border-violet-300"
+                                onClick={() => {
+                                  setEditingEventId(null);
+                                  setEditingEventDraft(emptyEventDraft);
+                                }}
+                                type="button"
+                              >
+                                Cancel edit
+                              </button>
+                            </div>
+                        </form>
+                      ) : (
+                        <div className="mt-4 flex flex-wrap gap-3 border-t border-white/10 pt-4">
+                            <button
+                              className="rounded-lg border border-white/15 px-4 py-2 text-sm font-medium text-slate-200 transition hover:border-violet-300"
+                              onClick={() => startEditingEvent(event)}
+                              type="button"
+                            >
+                              Edit {event.name}
+                            </button>
+                            <button
+                              className="rounded-lg border border-rose-300/30 px-4 py-2 text-sm font-medium text-rose-200 transition hover:bg-rose-300/10 disabled:opacity-60"
+                              disabled={deletingEventId === event.id}
+                              onClick={() => void deleteEvent(event)}
+                              type="button"
+                            >
+                              {deletingEventId === event.id
+                                ? "Deleting..."
+                                : `Delete ${event.name}`}
+                            </button>
+                        </div>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -1458,6 +1727,14 @@ function formatPrice(price: string | number): string {
     style: "currency",
     currency: "USD"
   }).format(Number(price));
+}
+
+function toDateTimeLocal(value: string): string {
+  const date = new Date(value);
+  const localTime = new Date(
+    date.getTime() - date.getTimezoneOffset() * 60_000
+  );
+  return localTime.toISOString().slice(0, 23);
 }
 
 function formatEventDate(value: string): string {
