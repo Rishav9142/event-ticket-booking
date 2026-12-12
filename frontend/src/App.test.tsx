@@ -14,6 +14,31 @@ function mockResponse(
   };
 }
 
+function eventFixture(
+  overrides: Partial<{
+    id: string;
+    eventCode: string;
+    name: string;
+    venue: string;
+    category: string;
+    startsAt: string;
+    ticketPrice: string;
+    seatsAvailable: number;
+  }> = {}
+) {
+  return {
+    id: "event-jazz",
+    eventCode: "JAZZ-2027",
+    name: "Jazz Under the Stars",
+    venue: "Riverside Hall",
+    category: "music",
+    startsAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+    ticketPrice: "45.00",
+    seatsAvailable: 32,
+    ...overrides
+  };
+}
+
 describe("authentication", () => {
   beforeEach(() => {
     localStorage.clear();
@@ -136,16 +161,9 @@ describe("authentication", () => {
 
   it("searches events by name, venue, category, date range, and price range", async () => {
     const user = userEvent.setup();
-    const matchingEvent = {
-      id: "event-jazz",
-      eventCode: "JAZZ-2027",
-      name: "Jazz Under the Stars",
-      venue: "Riverside Hall",
-      category: "music",
-      startsAt: "2027-01-15T19:00:00.000Z",
-      ticketPrice: "45.00",
-      seatsAvailable: 32
-    };
+    const matchingEvent = eventFixture({
+      startsAt: "2027-01-15T19:00:00.000Z"
+    });
     const otherEvent = {
       ...matchingEvent,
       id: "event-other",
@@ -204,6 +222,125 @@ describe("authentication", () => {
     expect(fetchMock.mock.calls[2][1]).toMatchObject({
       headers: { Authorization: "Bearer signed-test-token" }
     });
+  });
+
+  it("books the selected ticket quantity with the stored bearer token", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        mockResponse({
+          token: "signed-test-token",
+          tokenType: "Bearer",
+          expiresIn: 3600
+        })
+      )
+      .mockResolvedValueOnce(mockResponse([eventFixture()]))
+      .mockResolvedValueOnce(
+        mockResponse({
+          id: "booking-1",
+          eventId: "event-jazz",
+          tickets: 3,
+          totalPrice: "135.00",
+          status: "CONFIRMED"
+        }, 201)
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<App />);
+    await user.type(screen.getByLabelText(/email/i), "sam@example.com");
+    await user.type(screen.getByLabelText(/password/i), "long-password-123");
+    await user.click(screen.getByRole("button", { name: /^sign in$/i }));
+    await screen.findByText("Jazz Under the Stars");
+
+    await user.clear(screen.getByLabelText(/tickets for jazz under the stars/i));
+    await user.type(
+      screen.getByLabelText(/tickets for jazz under the stars/i),
+      "3"
+    );
+    await user.click(screen.getByRole("button", { name: /book tickets/i }));
+
+    expect(
+      await screen.findByText(/booking confirmed for 3 tickets/i)
+    ).toBeInTheDocument();
+    expect(screen.getByText("29 seats available")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/api/events/event-jazz/book",
+      expect.objectContaining({
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer signed-test-token"
+        },
+        body: JSON.stringify({ tickets: 3 })
+      })
+    );
+  });
+
+  it("shows a clear error if a ticket booking is rejected", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        mockResponse({
+          token: "signed-test-token",
+          tokenType: "Bearer",
+          expiresIn: 3600
+        })
+      )
+      .mockResolvedValueOnce(mockResponse([eventFixture()]))
+      .mockResolvedValueOnce(
+        mockResponse({ error: "Not enough seats available" }, 409)
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<App />);
+    await user.type(screen.getByLabelText(/email/i), "sam@example.com");
+    await user.type(screen.getByLabelText(/password/i), "long-password-123");
+    await user.click(screen.getByRole("button", { name: /^sign in$/i }));
+    await screen.findByText("Jazz Under the Stars");
+    await user.click(screen.getByRole("button", { name: /book tickets/i }));
+
+    expect(
+      await screen.findByText(/not enough seats available/i)
+    ).toBeInTheDocument();
+  });
+
+  it("disables booking for sold-out and already-started events", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        mockResponse({
+          token: "signed-test-token",
+          tokenType: "Bearer",
+          expiresIn: 3600
+        })
+      )
+      .mockResolvedValueOnce(
+        mockResponse([
+          eventFixture({
+            id: "event-sold-out",
+            name: "Sold Out Show",
+            seatsAvailable: 0
+          }),
+          eventFixture({
+            id: "event-started",
+            name: "Started Show",
+            startsAt: new Date(Date.now() - 60_000).toISOString()
+          })
+        ])
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<App />);
+    await user.type(screen.getByLabelText(/email/i), "sam@example.com");
+    await user.type(screen.getByLabelText(/password/i), "long-password-123");
+    await user.click(screen.getByRole("button", { name: /^sign in$/i }));
+
+    expect(await screen.findByText("Sold Out Show")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /sold out/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /event started/i })).toBeDisabled();
   });
 
   it("shows a clear error when authentication is rejected", async () => {
