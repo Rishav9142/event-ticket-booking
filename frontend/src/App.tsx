@@ -1,11 +1,26 @@
 import { useState, type FormEvent } from "react";
 
 type AuthMode = "login" | "register";
-type DashboardView = "events" | "bookings";
+type DashboardView = "events" | "bookings" | "admin";
 type ApiPayload = Record<string, unknown>;
 
 function isApiPayload(value: unknown): value is ApiPayload {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function hasAdminRoleForDisplay(token: string): boolean {
+  const payload = token.split(".")[1];
+  if (!payload) return false;
+
+  try {
+    const base64 = payload.replace(/-/g, "+").replace(/_/g, "/");
+    const decoded: unknown = JSON.parse(
+      atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "="))
+    );
+    return isApiPayload(decoded) && decoded.role === "ADMIN";
+  } catch {
+    return false;
+  }
 }
 
 interface EventSummary {
@@ -38,6 +53,26 @@ interface EventFilters {
   minPrice: string;
   maxPrice: string;
 }
+
+interface EventDraft {
+  eventCode: string;
+  name: string;
+  venue: string;
+  category: string;
+  startsAt: string;
+  ticketPrice: string;
+  seatsAvailable: string;
+}
+
+const emptyEventDraft: EventDraft = {
+  eventCode: "",
+  name: "",
+  venue: "",
+  category: "",
+  startsAt: "",
+  ticketPrice: "",
+  seatsAvailable: ""
+};
 
 const emptyEventFilters: EventFilters = {
   name: "",
@@ -113,6 +148,7 @@ function App() {
   const [notice, setNotice] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [signedInEmail, setSignedInEmail] = useState("");
+  const [isAdmin, setIsAdmin] = useState(false);
   const [activeView, setActiveView] = useState<DashboardView>("events");
   const [events, setEvents] = useState<EventSummary[]>([]);
   const [isLoadingEvents, setIsLoadingEvents] = useState(false);
@@ -136,6 +172,16 @@ function App() {
   >({});
   const [cancellationErrors, setCancellationErrors] = useState<
     Record<string, string>
+  >({});
+  const [eventDraft, setEventDraft] = useState<EventDraft>(emptyEventDraft);
+  const [isCreatingEvent, setIsCreatingEvent] = useState(false);
+  const [adminError, setAdminError] = useState("");
+  const [adminNotice, setAdminNotice] = useState("");
+  const [seatQuantities, setSeatQuantities] = useState<Record<string, string>>(
+    {}
+  );
+  const [seatAdditionPending, setSeatAdditionPending] = useState<
+    Record<string, boolean>
   >({});
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -175,6 +221,7 @@ function App() {
 
       localStorage.setItem("event-ticket-token", payload.token);
       setSignedInEmail(email);
+      setIsAdmin(hasAdminRoleForDisplay(payload.token));
 
       try {
         setIsLoadingEvents(true);
@@ -213,12 +260,15 @@ function App() {
   function signOut() {
     localStorage.removeItem("event-ticket-token");
     setSignedInEmail("");
+    setIsAdmin(false);
     setActiveView("events");
     setEvents([]);
     setMyBookings([]);
     setEventsError("");
     setBookingsError("");
     setNotice("");
+    setAdminError("");
+    setAdminNotice("");
   }
 
   async function loadMyBookings() {
@@ -369,6 +419,113 @@ function App() {
     setEventFilters((current) => ({ ...current, [field]: value }));
   }
 
+  function updateEventDraft(field: keyof EventDraft, value: string) {
+    setEventDraft((current) => ({ ...current, [field]: value }));
+  }
+
+  async function createEvent(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const token = localStorage.getItem("event-ticket-token");
+    if (!token) {
+      setAdminError("Your session has expired. Please sign in again.");
+      return;
+    }
+
+    setAdminError("");
+    setAdminNotice("");
+    setIsCreatingEvent(true);
+
+    try {
+      const response = await fetch("/api/events", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          eventCode: eventDraft.eventCode.trim(),
+          name: eventDraft.name.trim(),
+          venue: eventDraft.venue.trim(),
+          category: eventDraft.category,
+          startsAt: new Date(eventDraft.startsAt).toISOString(),
+          ticketPrice: Number(eventDraft.ticketPrice),
+          seatsAvailable: Number(eventDraft.seatsAvailable)
+        })
+      });
+      const payload = await readApiPayload(response);
+      if (!isEventSummary(payload)) {
+        throw new Error("The server returned an invalid event response.");
+      }
+
+      setEvents((current) => [...current, payload]);
+      setEventDraft(emptyEventDraft);
+      setAdminNotice("Event created successfully.");
+    } catch (caughtError) {
+      setAdminError(
+        caughtError instanceof TypeError
+          ? "Could not create the event. Please try again."
+          : caughtError instanceof Error
+            ? caughtError.message
+            : "Could not create the event. Please try again."
+      );
+    } finally {
+      setIsCreatingEvent(false);
+    }
+  }
+
+  async function addSeats(event: EventSummary) {
+    const token = localStorage.getItem("event-ticket-token");
+    if (!token) {
+      setAdminError("Your session has expired. Please sign in again.");
+      return;
+    }
+
+    const seats = Number(seatQuantities[event.id]);
+    if (!Number.isInteger(seats) || seats < 1) {
+      setAdminError("Enter a positive whole number of seats to add.");
+      setAdminNotice("");
+      return;
+    }
+
+    setAdminError("");
+    setAdminNotice("");
+    setSeatAdditionPending((current) => ({ ...current, [event.id]: true }));
+
+    try {
+      const response = await fetch(`/api/events/${event.id}/add-seats`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ seats })
+      });
+      const payload = await readApiPayload(response);
+      if (!isEventSummary(payload)) {
+        throw new Error("The server returned an invalid event response.");
+      }
+
+      setEvents((current) =>
+        current.map((item) => (item.id === event.id ? payload : item))
+      );
+      setSeatQuantities((current) => ({ ...current, [event.id]: "" }));
+      setAdminNotice("Seats added successfully.");
+    } catch (caughtError) {
+      setAdminError(
+        caughtError instanceof TypeError
+          ? "Could not add seats. Please try again."
+          : caughtError instanceof Error
+            ? caughtError.message
+            : "Could not add seats. Please try again."
+      );
+    } finally {
+      setSeatAdditionPending((current) => ({
+        ...current,
+        [event.id]: false
+      }));
+    }
+  }
+
   async function bookEvent(event: EventSummary) {
     const token = localStorage.getItem("event-ticket-token");
     if (!token) {
@@ -482,6 +639,20 @@ function App() {
               >
                 My bookings
               </button>
+              {isAdmin && (
+                <button
+                  aria-current={activeView === "admin" ? "page" : undefined}
+                  className={`rounded-lg px-3 py-2 text-sm font-medium transition ${
+                    activeView === "admin"
+                      ? "bg-white/10 text-white"
+                      : "text-slate-400 hover:text-white"
+                  }`}
+                  onClick={() => setActiveView("admin")}
+                  type="button"
+                >
+                  Admin Tools
+                </button>
+              )}
             </nav>
             <div className="flex items-center gap-4">
               <p className="hidden text-sm text-slate-300 sm:block">
@@ -497,9 +668,8 @@ function App() {
             </div>
           </header>
 
-          <section
-            className={activeView === "events" ? "py-12 sm:py-16" : "hidden"}
-          >
+          {activeView === "events" && (
+            <section className="py-12 sm:py-16">
             <div className="mb-9 max-w-2xl">
               <p className="text-sm font-semibold uppercase tracking-[0.25em] text-violet-300">
                 Find your next favorite night
@@ -752,7 +922,8 @@ function App() {
                 })}
               </ul>
             )}
-          </section>
+            </section>
+          )}
 
           {activeView === "bookings" && (
             <section className="py-12 sm:py-16">
@@ -870,6 +1041,222 @@ function App() {
                       </li>
                     );
                   })}
+                </ul>
+              )}
+            </section>
+          )}
+
+          {activeView === "admin" && isAdmin && (
+            <section className="py-12 sm:py-16">
+              <div className="mb-9 max-w-2xl">
+                <p className="text-sm font-semibold uppercase tracking-[0.25em] text-violet-300">
+                  Event management
+                </p>
+                <h1 className="mt-3 text-4xl font-semibold tracking-tight sm:text-5xl">
+                  Admin Tools
+                </h1>
+                <p className="mt-4 text-base leading-7 text-slate-400">
+                  Create events and manage ticket availability.
+                </p>
+              </div>
+
+              {adminNotice && (
+                <p
+                  className="mb-5 rounded-xl border border-emerald-400/20 bg-emerald-400/10 px-4 py-3 text-sm text-emerald-200"
+                  role="status"
+                >
+                  {adminNotice}
+                </p>
+              )}
+              {adminError && (
+                <p
+                  className="mb-5 rounded-xl border border-rose-400/20 bg-rose-400/10 px-4 py-3 text-sm text-rose-200"
+                  role="alert"
+                >
+                  {adminError}
+                </p>
+              )}
+
+              <form
+                aria-busy={isCreatingEvent}
+                className="mb-10 grid gap-4 rounded-2xl border border-white/10 bg-white/[0.04] p-5 sm:grid-cols-2 lg:grid-cols-4"
+                onSubmit={createEvent}
+              >
+                <label className="block">
+                  <span className="mb-2 block text-sm font-medium text-slate-200">
+                    Event code
+                  </span>
+                  <input
+                    className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2.5 text-sm text-white outline-none focus:border-violet-300"
+                    maxLength={64}
+                    onChange={(inputEvent) =>
+                      updateEventDraft("eventCode", inputEvent.target.value)
+                    }
+                    required
+                    value={eventDraft.eventCode}
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-2 block text-sm font-medium text-slate-200">
+                    Event name
+                  </span>
+                  <input
+                    className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2.5 text-sm text-white outline-none focus:border-violet-300"
+                    maxLength={120}
+                    onChange={(inputEvent) =>
+                      updateEventDraft("name", inputEvent.target.value)
+                    }
+                    required
+                    value={eventDraft.name}
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-2 block text-sm font-medium text-slate-200">
+                    Venue
+                  </span>
+                  <input
+                    className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2.5 text-sm text-white outline-none focus:border-violet-300"
+                    maxLength={160}
+                    onChange={(inputEvent) =>
+                      updateEventDraft("venue", inputEvent.target.value)
+                    }
+                    required
+                    value={eventDraft.venue}
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-2 block text-sm font-medium text-slate-200">
+                    Event category
+                  </span>
+                  <select
+                    className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2.5 text-sm text-white outline-none focus:border-violet-300"
+                    onChange={(inputEvent) =>
+                      updateEventDraft("category", inputEvent.target.value)
+                    }
+                    required
+                    value={eventDraft.category}
+                  >
+                    <option value="">Select a category</option>
+                    <option value="concert">Concert</option>
+                    <option value="conference">Conference</option>
+                    <option value="music">Music</option>
+                    <option value="sports">Sports</option>
+                    <option value="theatre">Theatre</option>
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="mb-2 block text-sm font-medium text-slate-200">
+                    Event date and time
+                  </span>
+                  <input
+                    className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2.5 text-sm text-white outline-none focus:border-violet-300"
+                    onChange={(inputEvent) =>
+                      updateEventDraft("startsAt", inputEvent.target.value)
+                    }
+                    required
+                    type="datetime-local"
+                    value={eventDraft.startsAt}
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-2 block text-sm font-medium text-slate-200">
+                    Ticket price
+                  </span>
+                  <input
+                    className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2.5 text-sm text-white outline-none focus:border-violet-300"
+                    min="0"
+                    onChange={(inputEvent) =>
+                      updateEventDraft("ticketPrice", inputEvent.target.value)
+                    }
+                    required
+                    step="0.01"
+                    type="number"
+                    value={eventDraft.ticketPrice}
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-2 block text-sm font-medium text-slate-200">
+                    Initial seats
+                  </span>
+                  <input
+                    className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2.5 text-sm text-white outline-none focus:border-violet-300"
+                    min="0"
+                    onChange={(inputEvent) =>
+                      updateEventDraft("seatsAvailable", inputEvent.target.value)
+                    }
+                    required
+                    step="1"
+                    type="number"
+                    value={eventDraft.seatsAvailable}
+                  />
+                </label>
+                <div className="flex items-end sm:col-span-2 lg:col-span-4">
+                  <button
+                    className="rounded-lg bg-violet-300 px-5 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-violet-200 disabled:opacity-60"
+                    disabled={isCreatingEvent}
+                    type="submit"
+                  >
+                    {isCreatingEvent ? "Creating event..." : "Create event"}
+                  </button>
+                </div>
+              </form>
+
+              <h2 className="mb-4 text-2xl font-semibold tracking-tight">
+                Add seats to an event
+              </h2>
+              {events.length === 0 ? (
+                <p className="rounded-2xl border border-white/10 bg-white/[0.04] p-6 text-slate-300">
+                  Create an event before adding seats.
+                </p>
+              ) : (
+                <ul className="grid gap-4 lg:grid-cols-2">
+                  {events.map((event) => (
+                    <li
+                      className="rounded-2xl border border-white/10 bg-white/[0.04] p-5"
+                      key={event.id}
+                    >
+                      <h3 className="font-semibold">{event.name}</h3>
+                      <p className="mt-1 text-sm text-slate-400">
+                        {event.seatsAvailable} seats available
+                      </p>
+                      <form
+                        className="mt-4 flex flex-wrap items-end gap-3"
+                        onSubmit={(submitEvent) => {
+                          submitEvent.preventDefault();
+                          void addSeats(event);
+                        }}
+                      >
+                        <label className="min-w-40 flex-1">
+                          <span className="mb-2 block text-sm font-medium text-slate-200">
+                            Seats to add for {event.name}
+                          </span>
+                          <input
+                            className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2.5 text-sm text-white outline-none focus:border-violet-300"
+                            min="1"
+                            onChange={(inputEvent) =>
+                              setSeatQuantities((current) => ({
+                                ...current,
+                                [event.id]: inputEvent.target.value
+                              }))
+                            }
+                            required
+                            step="1"
+                            type="number"
+                            value={seatQuantities[event.id] ?? ""}
+                          />
+                        </label>
+                        <button
+                          className="rounded-lg border border-violet-300/40 px-4 py-2.5 text-sm font-semibold text-violet-200 transition hover:bg-violet-300/10 disabled:opacity-60"
+                          disabled={Boolean(seatAdditionPending[event.id])}
+                          type="submit"
+                        >
+                          {seatAdditionPending[event.id]
+                            ? "Adding seats..."
+                            : "Add seats"}
+                        </button>
+                      </form>
+                    </li>
+                  ))}
                 </ul>
               )}
             </section>
