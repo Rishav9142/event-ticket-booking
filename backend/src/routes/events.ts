@@ -58,6 +58,11 @@ const searchSchema = z
   );
 
 const eventIdSchema = z.string().uuid();
+const addSeatsSchema = z
+  .object({
+    seats: z.number().int().positive()
+  })
+  .strict();
 
 const eventsRouter = Router();
 
@@ -156,6 +161,59 @@ eventsRouter.post("/", requireAuth, requireAdmin, async (req, res, next) => {
     return next(error);
   }
 });
+
+eventsRouter.post(
+  "/:id/add-seats",
+  requireAuth,
+  requireAdmin,
+  async (req, res, next) => {
+    const id = eventIdSchema.safeParse(req.params.id);
+    const parsed = addSeatsSchema.safeParse(req.body);
+
+    if (!id.success || !parsed.success) {
+      return res.status(400).json({
+        error: "Invalid seat addition",
+        details: [
+          ...(!id.success
+            ? [{ field: "id", message: "Event ID must be a UUID" }]
+            : []),
+          ...(!parsed.success
+            ? parsed.error.issues.map((issue) => ({
+                field: issue.path.join("."),
+                message: issue.message
+              }))
+            : [])
+        ]
+      });
+    }
+
+    try {
+      const updated = await prisma.event.updateMany({
+        where: {
+          id: id.data,
+          seatsAvailable: { lte: 2_147_483_647 - parsed.data.seats }
+        },
+        data: { seatsAvailable: { increment: parsed.data.seats } }
+      });
+
+      if (updated.count === 0) {
+        const event = await prisma.event.findUnique({ where: { id: id.data } });
+        if (!event) {
+          return res.status(404).json({ error: "Event not found" });
+        }
+
+        return res.status(409).json({ error: "Seat capacity limit exceeded" });
+      }
+
+      const event = await prisma.event.findUniqueOrThrow({
+        where: { id: id.data }
+      });
+      return res.status(200).json(event);
+    } catch (error) {
+      return next(error);
+    }
+  }
+);
 
 eventsRouter.put("/:id", requireAuth, requireAdmin, async (req, res, next) => {
   const id = eventIdSchema.safeParse(req.params.id);

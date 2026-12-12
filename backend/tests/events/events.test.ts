@@ -79,6 +79,13 @@ beforeAll(async () => {
       ),
       {
         ...eventInput(
+          `${eventCodePrefix}ADD-SEATS`,
+          new Date(Date.now() + 24 * 60 * 60 * 1000)
+        ),
+        seatsAvailable: 4
+      },
+      {
+        ...eventInput(
           `${eventCodePrefix}SEARCH-MATCH`,
           new Date(Date.now() + 24 * 60 * 60 * 1000)
         ),
@@ -286,4 +293,64 @@ describe("Event endpoints", () => {
     expect(userResponse.status).toBe(403);
     expect(adminResponse.status).toBe(204);
   });
+
+  it("requires authentication to add seats", async () => {
+    const event = await prisma.event.findUniqueOrThrow({
+      where: { eventCode: `${eventCodePrefix}ADD-SEATS` }
+    });
+
+    const response = await request(app)
+      .post(`/api/events/${event.id}/add-seats`)
+      .send({ seats: 50 });
+
+    expect(response.status).toBe(401);
+  });
+
+  it("denies regular users from adding seats", async () => {
+    const event = await prisma.event.findUniqueOrThrow({
+      where: { eventCode: `${eventCodePrefix}ADD-SEATS` }
+    });
+
+    const response = await request(app)
+      .post(`/api/events/${event.id}/add-seats`)
+      .set("Authorization", `Bearer ${userToken}`)
+      .send({ seats: 50 });
+
+    expect(response.status).toBe(403);
+  });
+
+  it("allows admins to add seats to an event", async () => {
+    const event = await prisma.event.findUniqueOrThrow({
+      where: { eventCode: `${eventCodePrefix}ADD-SEATS` }
+    });
+
+    const response = await request(app)
+      .post(`/api/events/${event.id}/add-seats`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ seats: 50 });
+
+    expect(response.status).toBe(200);
+    expect(response.body.seatsAvailable).toBe(54);
+  });
+
+  it.each([0, -1, 1.5])(
+    "rejects invalid seat additions %s without changing capacity",
+    async (seats) => {
+      const event = await prisma.event.findUniqueOrThrow({
+        where: { eventCode: `${eventCodePrefix}ADD-SEATS` }
+      });
+
+      const response = await request(app)
+        .post(`/api/events/${event.id}/add-seats`)
+        .set("Authorization", `Bearer ${adminToken}`)
+        .send({ seats });
+
+      expect(response.status).toBe(400);
+
+      const updatedEvent = await prisma.event.findUniqueOrThrow({
+        where: { id: event.id }
+      });
+      expect(updatedEvent.seatsAvailable).toBe(54);
+    }
+  );
 });
