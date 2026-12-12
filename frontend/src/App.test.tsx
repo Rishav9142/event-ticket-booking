@@ -39,6 +39,20 @@ function eventFixture(
   };
 }
 
+function tokenForRole(role: "USER" | "ADMIN"): string {
+  const encode = (value: string) =>
+    btoa(value).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+  const header = encode(JSON.stringify({ alg: "HS256", typ: "JWT" }));
+  const payload = encode(
+    JSON.stringify({
+      role,
+      sub: "test-user",
+      exp: Math.floor(Date.now() / 1000) + 3600
+    })
+  );
+  return `${header}.${payload}.test-signature`;
+}
+
 describe("authentication", () => {
   beforeEach(() => {
     localStorage.clear();
@@ -98,7 +112,7 @@ describe("authentication", () => {
             name: "Jazz Under the Stars",
             venue: "Riverside Hall",
             category: "music",
-            startsAt: "2027-01-15T19:00:00.000Z",
+            startsAt: new Date("2027-01-15T19:00").toISOString(),
             ticketPrice: "45.00",
             seatsAvailable: 32
           }
@@ -423,6 +437,120 @@ describe("authentication", () => {
     expect(
       await screen.findByText(/booking history is unavailable/i)
     ).toBeInTheDocument();
+  });
+
+  it("allows admins to create events and add seats", async () => {
+    const user = userEvent.setup();
+    const adminToken = tokenForRole("ADMIN");
+    const createdEvent = eventFixture({
+      id: "event-created",
+      eventCode: "NEW-2027",
+      name: "New Year Live",
+      venue: "Grand Hall",
+      category: "concert",
+      startsAt: new Date("2027-01-15T19:00").toISOString(),
+      ticketPrice: "60.00",
+      seatsAvailable: 20
+    });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        mockResponse({
+          token: adminToken,
+          tokenType: "Bearer",
+          expiresIn: 3600
+        })
+      )
+      .mockResolvedValueOnce(mockResponse([]))
+      .mockResolvedValueOnce(mockResponse(createdEvent, 201))
+      .mockResolvedValueOnce(
+        mockResponse({ ...createdEvent, seatsAvailable: 35 })
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<App />);
+    await user.type(screen.getByLabelText(/email/i), "admin@example.com");
+    await user.type(screen.getByLabelText(/password/i), "long-password-123");
+    await user.click(screen.getByRole("button", { name: /^sign in$/i }));
+    await screen.findByRole("heading", { name: /upcoming events/i });
+
+    await user.click(screen.getByRole("button", { name: /admin tools/i }));
+    await user.type(screen.getByLabelText(/event code/i), "NEW-2027");
+    await user.type(screen.getByLabelText(/event name/i), "New Year Live");
+    await user.type(screen.getByLabelText(/^venue$/i), "Grand Hall");
+    await user.selectOptions(screen.getByLabelText(/event category/i), "concert");
+    fireEvent.change(screen.getByLabelText(/event date and time/i), {
+      target: { value: "2027-01-15T19:00" }
+    });
+    await user.type(screen.getByLabelText(/ticket price/i), "60");
+    await user.type(screen.getByLabelText(/initial seats/i), "20");
+    await user.click(screen.getByRole("button", { name: /create event/i }));
+
+    expect(await screen.findByText(/event created/i)).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      "/api/events",
+      expect.objectContaining({
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${adminToken}`
+        },
+        body: JSON.stringify({
+          eventCode: "NEW-2027",
+          name: "New Year Live",
+          venue: "Grand Hall",
+          category: "concert",
+          startsAt: new Date("2027-01-15T19:00").toISOString(),
+          ticketPrice: 60,
+          seatsAvailable: 20
+        })
+      })
+    );
+
+    await user.type(
+      screen.getByLabelText(/seats to add for new year live/i),
+      "15"
+    );
+    await user.click(screen.getByRole("button", { name: /add seats/i }));
+
+    expect(await screen.findByText(/seats added/i)).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/api/events/event-created/add-seats",
+      expect.objectContaining({
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${adminToken}`
+        },
+        body: JSON.stringify({ seats: 15 })
+      })
+    );
+  });
+
+  it("does not show admin controls to regular users", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        mockResponse({
+          token: tokenForRole("USER"),
+          tokenType: "Bearer",
+          expiresIn: 3600
+        })
+      )
+      .mockResolvedValueOnce(mockResponse([eventFixture()]));
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<App />);
+    await user.type(screen.getByLabelText(/email/i), "sam@example.com");
+    await user.type(screen.getByLabelText(/password/i), "long-password-123");
+    await user.click(screen.getByRole("button", { name: /^sign in$/i }));
+    await screen.findByText("Jazz Under the Stars");
+
+    expect(
+      screen.queryByRole("button", { name: /admin tools/i })
+    ).not.toBeInTheDocument();
   });
 
   it("shows a clear error when authentication is rejected", async () => {
