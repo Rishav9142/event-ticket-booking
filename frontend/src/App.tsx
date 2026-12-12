@@ -7,7 +7,36 @@ function isApiPayload(value: unknown): value is ApiPayload {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-async function readApiPayload(response: Response): Promise<ApiPayload> {
+interface EventSummary {
+  id: string;
+  eventCode: string;
+  name: string;
+  venue: string;
+  category: string;
+  startsAt: string;
+  ticketPrice: string | number;
+  seatsAvailable: number;
+}
+
+function isEventSummary(value: unknown): value is EventSummary {
+  return (
+    isApiPayload(value) &&
+    typeof value.id === "string" &&
+    typeof value.eventCode === "string" &&
+    typeof value.name === "string" &&
+    typeof value.venue === "string" &&
+    typeof value.category === "string" &&
+    typeof value.startsAt === "string" &&
+    !Number.isNaN(Date.parse(value.startsAt)) &&
+    (typeof value.ticketPrice === "string" ||
+      typeof value.ticketPrice === "number") &&
+    Number.isFinite(Number(value.ticketPrice)) &&
+    typeof value.seatsAvailable === "number" &&
+    Number.isInteger(value.seatsAvailable)
+  );
+}
+
+async function readApiPayload(response: Response): Promise<unknown> {
   let payload: unknown;
 
   try {
@@ -16,13 +45,9 @@ async function readApiPayload(response: Response): Promise<ApiPayload> {
     throw new Error("The server returned an invalid response.");
   }
 
-  if (!isApiPayload(payload)) {
-    throw new Error("The server returned an invalid response.");
-  }
-
   if (!response.ok) {
     const message =
-      typeof payload.error === "string"
+      isApiPayload(payload) && typeof payload.error === "string"
         ? payload.error
         : "The request could not be completed.";
     throw new Error(message);
@@ -39,6 +64,9 @@ function App() {
   const [notice, setNotice] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [signedInEmail, setSignedInEmail] = useState("");
+  const [events, setEvents] = useState<EventSummary[]>([]);
+  const [isLoadingEvents, setIsLoadingEvents] = useState(false);
+  const [eventsError, setEventsError] = useState("");
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -58,10 +86,17 @@ function App() {
       const payload = await readApiPayload(response);
 
       if (mode === "register") {
+        if (!isApiPayload(payload)) {
+          throw new Error("The server returned an invalid response.");
+        }
         setNotice("Account created. You can now sign in.");
         setMode("login");
         setPassword("");
         return;
+      }
+
+      if (!isApiPayload(payload)) {
+        throw new Error("The server returned an invalid response.");
       }
 
       if (typeof payload.token !== "string" || payload.token.length === 0) {
@@ -70,6 +105,28 @@ function App() {
 
       localStorage.setItem("event-ticket-token", payload.token);
       setSignedInEmail(email);
+
+      try {
+        setIsLoadingEvents(true);
+        const eventsResponse = await fetch("/api/events", {
+          headers: { Authorization: `Bearer ${payload.token}` }
+        });
+        const eventsPayload = await readApiPayload(eventsResponse);
+        if (!Array.isArray(eventsPayload) || !eventsPayload.every(isEventSummary)) {
+          throw new Error("The server returned an invalid events response.");
+        }
+        setEvents(eventsPayload);
+      } catch (eventsError) {
+        setEventsError(
+          eventsError instanceof TypeError
+            ? "Could not load events. Please try again."
+            : eventsError instanceof Error
+              ? eventsError.message
+              : "Could not load events. Please try again."
+        );
+      } finally {
+        setIsLoadingEvents(false);
+      }
     } catch (caughtError) {
       setError(
         caughtError instanceof TypeError
@@ -83,6 +140,14 @@ function App() {
     }
   }
 
+  function signOut() {
+    localStorage.removeItem("event-ticket-token");
+    setSignedInEmail("");
+    setEvents([]);
+    setEventsError("");
+    setNotice("");
+  }
+
   function switchMode(nextMode: AuthMode) {
     setMode(nextMode);
     setError("");
@@ -91,21 +156,97 @@ function App() {
 
   if (signedInEmail) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-slate-950 px-5 py-12 text-white">
-        <section className="w-full max-w-lg rounded-3xl border border-white/10 bg-white/5 p-8 text-center shadow-2xl shadow-black/30 sm:p-12">
-          <div className="mx-auto mb-6 flex size-14 items-center justify-center rounded-2xl bg-emerald-400/15 text-2xl text-emerald-300">
-            ✓
-          </div>
-          <p className="text-sm font-semibold uppercase tracking-[0.24em] text-emerald-300">
-            You&apos;re in
-          </p>
-          <h1 className="mt-3 text-3xl font-semibold tracking-tight">
-            Signed in as {signedInEmail}
-          </h1>
-          <p className="mt-4 text-slate-300">
-            Your next great night out starts here.
-          </p>
-        </section>
+      <main className="min-h-screen bg-slate-950 px-5 py-8 text-white sm:px-8 lg:px-12">
+        <div className="mx-auto max-w-7xl">
+          <header className="flex flex-wrap items-center justify-between gap-5 border-b border-white/10 pb-6">
+            <a className="inline-flex items-center gap-3 text-lg font-semibold tracking-tight" href="/">
+              <span className="flex size-10 items-center justify-center rounded-xl bg-violet-400 text-slate-950">
+                <TicketIcon />
+              </span>
+              Encore
+            </a>
+            <div className="flex items-center gap-4">
+              <p className="hidden text-sm text-slate-300 sm:block">
+                Signed in as {signedInEmail}
+              </p>
+              <button
+                className="rounded-lg border border-white/15 px-4 py-2 text-sm font-medium text-slate-200 transition hover:border-violet-300 hover:text-white"
+                onClick={signOut}
+                type="button"
+              >
+                Sign out
+              </button>
+            </div>
+          </header>
+
+          <section className="py-12 sm:py-16">
+            <div className="mb-9 max-w-2xl">
+              <p className="text-sm font-semibold uppercase tracking-[0.25em] text-violet-300">
+                Find your next favorite night
+              </p>
+              <h1 className="mt-3 text-4xl font-semibold tracking-tight sm:text-5xl">
+                Upcoming events
+              </h1>
+              <p className="mt-4 text-base leading-7 text-slate-400">
+                Discover live music, shows, and experiences worth sharing.
+              </p>
+            </div>
+
+            {isLoadingEvents && (
+              <p className="rounded-2xl border border-white/10 bg-white/[0.04] p-6 text-slate-300" role="status">
+                Finding upcoming events...
+              </p>
+            )}
+
+            {eventsError && (
+              <p
+                className="rounded-2xl border border-rose-400/20 bg-rose-400/10 p-5 text-rose-200"
+                role="alert"
+              >
+                {eventsError}
+              </p>
+            )}
+
+            {!isLoadingEvents && !eventsError && events.length === 0 && (
+              <p className="rounded-2xl border border-white/10 bg-white/[0.04] p-6 text-slate-300">
+                No upcoming events are available right now. Please check back
+                soon.
+              </p>
+            )}
+
+            {!eventsError && events.length > 0 && (
+              <ul className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
+                {events.map((event) => (
+                  <li
+                    className="overflow-hidden rounded-2xl border border-white/10 bg-white/[0.04] transition hover:-translate-y-1 hover:border-violet-300/40"
+                    key={event.id}
+                  >
+                    <article className="flex h-full flex-col p-6">
+                      <div className="mb-5 flex items-start justify-between gap-3">
+                        <span className="rounded-full bg-violet-300/10 px-3 py-1 text-xs font-semibold capitalize text-violet-200">
+                          {event.category}
+                        </span>
+                        <span className="text-sm font-semibold text-white">
+                          {formatPrice(event.ticketPrice)}
+                        </span>
+                      </div>
+                      <h2 className="text-xl font-semibold tracking-tight">
+                        {event.name}
+                      </h2>
+                      <p className="mt-2 text-sm text-slate-400">{event.venue}</p>
+                      <p className="mt-4 text-sm text-slate-300">
+                        {formatEventDate(event.startsAt)}
+                      </p>
+                      <p className="mt-auto pt-6 text-sm text-emerald-300">
+                        {event.seatsAvailable} seats available
+                      </p>
+                    </article>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
       </main>
     );
   }
@@ -295,6 +436,20 @@ function TicketIcon() {
       />
     </svg>
   );
+}
+
+function formatPrice(price: string | number): string {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD"
+  }).format(Number(price));
+}
+
+function formatEventDate(value: string): string {
+  return new Intl.DateTimeFormat("en-US", {
+    dateStyle: "medium",
+    timeStyle: "short"
+  }).format(new Date(value));
 }
 
 export default App;
