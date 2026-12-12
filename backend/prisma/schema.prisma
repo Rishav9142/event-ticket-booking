@@ -13,6 +13,11 @@ enum UserRole {
   ADMIN
 }
 
+enum BookingStatus {
+  CONFIRMED
+  CANCELLED
+}
+
 model User {
   id           String   @id @default(uuid())
   email        String   @unique
@@ -20,6 +25,7 @@ model User {
   role         UserRole @default(USER)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
+  bookings     Booking[]
 }
 
 model Event {
@@ -33,4 +39,22 @@ model Event {
   seatsAvailable Int
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
+  bookings       Booking[]
+}
+
+model Booking {
+  id            String        @id @default(uuid())
+  userId        String
+  eventId       String
+  tickets       Int
+  totalPrice    Decimal       @db.Decimal(10, 2)
+  bookedAt      DateTime      @default(now())
+  status        BookingStatus @default(CONFIRMED)
+  user          User          @relation(fields: [userId], references: [id], onDelete: Restrict)
+  event         Event         @relation(fields: [eventId], references: [id], onDelete: Restrict)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@index([userId, bookedAt])
+  @@index([eventId, status])
 }
