@@ -89,6 +89,15 @@ function App() {
   const [eventsError, setEventsError] = useState("");
   const [eventFilters, setEventFilters] =
     useState<EventFilters>(emptyEventFilters);
+  const [ticketQuantities, setTicketQuantities] = useState<
+    Record<string, number>
+  >({});
+  const [bookingPending, setBookingPending] = useState<Record<string, boolean>>(
+    {}
+  );
+  const [bookingFeedback, setBookingFeedback] = useState<
+    Record<string, { error?: string; success?: string }>
+  >({});
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -231,6 +240,77 @@ function App() {
     value: string
   ) {
     setEventFilters((current) => ({ ...current, [field]: value }));
+  }
+
+  async function bookEvent(event: EventSummary) {
+    const token = localStorage.getItem("event-ticket-token");
+    if (!token) {
+      setBookingFeedback((current) => ({
+        ...current,
+        [event.id]: { error: "Your session has expired. Please sign in again." }
+      }));
+      return;
+    }
+
+    const tickets = ticketQuantities[event.id] ?? 1;
+    if (
+      !Number.isInteger(tickets) ||
+      tickets < 1 ||
+      tickets > event.seatsAvailable
+    ) {
+      setBookingFeedback((current) => ({
+        ...current,
+        [event.id]: { error: "Choose a valid number of available tickets." }
+      }));
+      return;
+    }
+
+    setBookingPending((current) => ({ ...current, [event.id]: true }));
+    setBookingFeedback((current) => ({ ...current, [event.id]: {} }));
+
+    try {
+      const response = await fetch(`/api/events/${event.id}/book`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ tickets })
+      });
+      const payload = await readApiPayload(response);
+
+      if (!isApiPayload(payload)) {
+        throw new Error("The server returned an invalid booking response.");
+      }
+
+      setEvents((current) =>
+        current.map((item) =>
+          item.id === event.id
+            ? { ...item, seatsAvailable: item.seatsAvailable - tickets }
+            : item
+        )
+      );
+      setBookingFeedback((current) => ({
+        ...current,
+        [event.id]: {
+          success: `Booking confirmed for ${tickets} ticket${tickets === 1 ? "" : "s"}.`
+        }
+      }));
+    } catch (caughtError) {
+      setBookingFeedback((current) => ({
+        ...current,
+        [event.id]: {
+          error:
+            caughtError instanceof TypeError
+              ? "Could not complete the booking. Please try again."
+              : caughtError instanceof Error
+                ? caughtError.message
+                : "Could not complete the booking. Please try again."
+        }
+      }));
+    } finally {
+      setBookingPending((current) => ({ ...current, [event.id]: false }));
+    }
   }
 
   function switchMode(nextMode: AuthMode) {
@@ -424,33 +504,97 @@ function App() {
 
             {!eventsError && events.length > 0 && (
               <ul className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
-                {events.map((event) => (
-                  <li
-                    className="overflow-hidden rounded-2xl border border-white/10 bg-white/[0.04] transition hover:-translate-y-1 hover:border-violet-300/40"
-                    key={event.id}
-                  >
-                    <article className="flex h-full flex-col p-6">
-                      <div className="mb-5 flex items-start justify-between gap-3">
-                        <span className="rounded-full bg-violet-300/10 px-3 py-1 text-xs font-semibold capitalize text-violet-200">
-                          {event.category}
-                        </span>
-                        <span className="text-sm font-semibold text-white">
-                          {formatPrice(event.ticketPrice)}
-                        </span>
-                      </div>
-                      <h2 className="text-xl font-semibold tracking-tight">
-                        {event.name}
-                      </h2>
-                      <p className="mt-2 text-sm text-slate-400">{event.venue}</p>
-                      <p className="mt-4 text-sm text-slate-300">
-                        {formatEventDate(event.startsAt)}
-                      </p>
-                      <p className="mt-auto pt-6 text-sm text-emerald-300">
-                        {event.seatsAvailable} seats available
-                      </p>
-                    </article>
-                  </li>
-                ))}
+                {events.map((event) => {
+                  const eventHasStarted =
+                    new Date(event.startsAt).getTime() <= Date.now();
+                  const unavailableReason =
+                    event.seatsAvailable <= 0
+                      ? "Sold out"
+                      : eventHasStarted
+                        ? "Event started"
+                        : "";
+                  const feedback = bookingFeedback[event.id];
+
+                  return (
+                    <li
+                      className="overflow-hidden rounded-2xl border border-white/10 bg-white/[0.04] transition hover:-translate-y-1 hover:border-violet-300/40"
+                      key={event.id}
+                    >
+                      <article className="flex h-full flex-col p-6">
+                        <div className="mb-5 flex items-start justify-between gap-3">
+                          <span className="rounded-full bg-violet-300/10 px-3 py-1 text-xs font-semibold capitalize text-violet-200">
+                            {event.category}
+                          </span>
+                          <span className="text-sm font-semibold text-white">
+                            {formatPrice(event.ticketPrice)}
+                          </span>
+                        </div>
+                        <h2 className="text-xl font-semibold tracking-tight">
+                          {event.name}
+                        </h2>
+                        <p className="mt-2 text-sm text-slate-400">
+                          {event.venue}
+                        </p>
+                        <p className="mt-4 text-sm text-slate-300">
+                          {formatEventDate(event.startsAt)}
+                        </p>
+                        <p className="mt-auto pt-6 text-sm text-emerald-300">
+                          {event.seatsAvailable} seats available
+                        </p>
+                        <label className="mt-5 block">
+                          <span className="mb-2 block text-sm font-medium text-slate-200">
+                            Tickets
+                          </span>
+                          <input
+                            aria-label={`Tickets for ${event.name}`}
+                            className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2.5 text-sm text-white outline-none focus:border-violet-300 disabled:opacity-50"
+                            disabled={Boolean(unavailableReason)}
+                            max={event.seatsAvailable}
+                            min={1}
+                            onChange={(inputEvent) => {
+                              const quantity = Number(inputEvent.target.value);
+                              setTicketQuantities((current) => ({
+                                ...current,
+                                [event.id]: quantity
+                              }));
+                            }}
+                            type="number"
+                            value={ticketQuantities[event.id] ?? 1}
+                          />
+                        </label>
+                        <button
+                          className="mt-3 rounded-lg bg-violet-300 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-violet-200 disabled:cursor-not-allowed disabled:opacity-50"
+                          disabled={
+                            Boolean(unavailableReason) ||
+                            Boolean(bookingPending[event.id])
+                          }
+                          onClick={() => void bookEvent(event)}
+                          type="button"
+                        >
+                          {bookingPending[event.id]
+                            ? "Booking..."
+                            : unavailableReason || "Book tickets"}
+                        </button>
+                        {feedback?.success && (
+                          <p
+                            className="mt-3 text-sm text-emerald-300"
+                            role="status"
+                          >
+                            {feedback.success}
+                          </p>
+                        )}
+                        {feedback?.error && (
+                          <p
+                            className="mt-3 text-sm text-rose-300"
+                            role="alert"
+                          >
+                            {feedback.error}
+                          </p>
+                        )}
+                      </article>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </section>
