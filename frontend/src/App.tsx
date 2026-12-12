@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 
 type AuthMode = "login" | "register";
+type DashboardView = "events" | "bookings";
 type ApiPayload = Record<string, unknown>;
 
 function isApiPayload(value: unknown): value is ApiPayload {
@@ -16,6 +17,16 @@ interface EventSummary {
   startsAt: string;
   ticketPrice: string | number;
   seatsAvailable: number;
+}
+
+interface BookingSummary {
+  id: string;
+  eventId: string;
+  tickets: number;
+  totalPrice: string | number;
+  bookedAt: string;
+  status: "CONFIRMED" | "CANCELLED";
+  event: EventSummary;
 }
 
 interface EventFilters {
@@ -56,6 +67,24 @@ function isEventSummary(value: unknown): value is EventSummary {
   );
 }
 
+function isBookingSummary(value: unknown): value is BookingSummary {
+  return (
+    isApiPayload(value) &&
+    typeof value.id === "string" &&
+    typeof value.eventId === "string" &&
+    typeof value.tickets === "number" &&
+    Number.isInteger(value.tickets) &&
+    value.tickets > 0 &&
+    (typeof value.totalPrice === "string" ||
+      typeof value.totalPrice === "number") &&
+    Number.isFinite(Number(value.totalPrice)) &&
+    typeof value.bookedAt === "string" &&
+    !Number.isNaN(Date.parse(value.bookedAt)) &&
+    (value.status === "CONFIRMED" || value.status === "CANCELLED") &&
+    isEventSummary(value.event)
+  );
+}
+
 async function readApiPayload(response: Response): Promise<unknown> {
   let payload: unknown;
 
@@ -84,6 +113,7 @@ function App() {
   const [notice, setNotice] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [signedInEmail, setSignedInEmail] = useState("");
+  const [activeView, setActiveView] = useState<DashboardView>("events");
   const [events, setEvents] = useState<EventSummary[]>([]);
   const [isLoadingEvents, setIsLoadingEvents] = useState(false);
   const [eventsError, setEventsError] = useState("");
@@ -97,6 +127,15 @@ function App() {
   );
   const [bookingFeedback, setBookingFeedback] = useState<
     Record<string, { error?: string; success?: string }>
+  >({});
+  const [myBookings, setMyBookings] = useState<BookingSummary[]>([]);
+  const [isLoadingBookings, setIsLoadingBookings] = useState(false);
+  const [bookingsError, setBookingsError] = useState("");
+  const [cancellationPending, setCancellationPending] = useState<
+    Record<string, boolean>
+  >({});
+  const [cancellationErrors, setCancellationErrors] = useState<
+    Record<string, string>
   >({});
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -174,9 +213,97 @@ function App() {
   function signOut() {
     localStorage.removeItem("event-ticket-token");
     setSignedInEmail("");
+    setActiveView("events");
     setEvents([]);
+    setMyBookings([]);
     setEventsError("");
+    setBookingsError("");
     setNotice("");
+  }
+
+  async function loadMyBookings() {
+    setActiveView("bookings");
+    setBookingsError("");
+
+    const token = localStorage.getItem("event-ticket-token");
+    if (!token) {
+      setBookingsError("Your session has expired. Please sign in again.");
+      return;
+    }
+
+    setIsLoadingBookings(true);
+    try {
+      const response = await fetch("/api/bookings/me", {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const payload = await readApiPayload(response);
+      if (!Array.isArray(payload) || !payload.every(isBookingSummary)) {
+        throw new Error("The server returned an invalid bookings response.");
+      }
+      setMyBookings(payload);
+    } catch (caughtError) {
+      setBookingsError(
+        caughtError instanceof TypeError
+          ? "Could not load your bookings. Please try again."
+          : caughtError instanceof Error
+            ? caughtError.message
+            : "Could not load your bookings. Please try again."
+      );
+    } finally {
+      setIsLoadingBookings(false);
+    }
+  }
+
+  async function cancelBooking(booking: BookingSummary) {
+    const token = localStorage.getItem("event-ticket-token");
+    if (!token) {
+      setCancellationErrors((current) => ({
+        ...current,
+        [booking.id]: "Your session has expired. Please sign in again."
+      }));
+      return;
+    }
+
+    setCancellationErrors((current) => ({ ...current, [booking.id]: "" }));
+    setCancellationPending((current) => ({ ...current, [booking.id]: true }));
+
+    try {
+      const response = await fetch(`/api/bookings/${booking.id}/cancel`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const payload = await readApiPayload(response);
+
+      if (!isBookingSummary(payload) || payload.status !== "CANCELLED") {
+        throw new Error("The server returned an invalid cancellation response.");
+      }
+
+      setMyBookings((current) =>
+        current.map((item) => (item.id === booking.id ? payload : item))
+      );
+      setEvents((current) =>
+        current.map((event) =>
+          event.id === booking.eventId
+            ? { ...event, seatsAvailable: event.seatsAvailable + booking.tickets }
+            : event
+        )
+      );
+    } catch (caughtError) {
+      setCancellationErrors((current) => ({
+        ...current,
+        [booking.id]:
+          caughtError instanceof TypeError
+            ? "Could not cancel this booking. Please try again."
+            : caughtError instanceof Error
+              ? caughtError.message
+              : "Could not cancel this booking. Please try again."
+      }));
+    } finally {
+      setCancellationPending((current) => ({
+        ...current,
+        [booking.id]: false
+      }));
+    }
   }
 
   async function handleEventSearch(event: FormEvent<HTMLFormElement>) {
@@ -330,6 +457,32 @@ function App() {
               </span>
               Encore
             </a>
+            <nav aria-label="Main navigation" className="flex items-center gap-2">
+              <button
+                aria-current={activeView === "events" ? "page" : undefined}
+                className={`rounded-lg px-3 py-2 text-sm font-medium transition ${
+                  activeView === "events"
+                    ? "bg-white/10 text-white"
+                    : "text-slate-400 hover:text-white"
+                }`}
+                onClick={() => setActiveView("events")}
+                type="button"
+              >
+                Browse events
+              </button>
+              <button
+                aria-current={activeView === "bookings" ? "page" : undefined}
+                className={`rounded-lg px-3 py-2 text-sm font-medium transition ${
+                  activeView === "bookings"
+                    ? "bg-white/10 text-white"
+                    : "text-slate-400 hover:text-white"
+                }`}
+                onClick={() => void loadMyBookings()}
+                type="button"
+              >
+                My bookings
+              </button>
+            </nav>
             <div className="flex items-center gap-4">
               <p className="hidden text-sm text-slate-300 sm:block">
                 Signed in as {signedInEmail}
@@ -344,7 +497,9 @@ function App() {
             </div>
           </header>
 
-          <section className="py-12 sm:py-16">
+          <section
+            className={activeView === "events" ? "py-12 sm:py-16" : "hidden"}
+          >
             <div className="mb-9 max-w-2xl">
               <p className="text-sm font-semibold uppercase tracking-[0.25em] text-violet-300">
                 Find your next favorite night
@@ -598,6 +753,127 @@ function App() {
               </ul>
             )}
           </section>
+
+          {activeView === "bookings" && (
+            <section className="py-12 sm:py-16">
+              <div className="mb-9 max-w-2xl">
+                <p className="text-sm font-semibold uppercase tracking-[0.25em] text-violet-300">
+                  Your plans
+                </p>
+                <h1 className="mt-3 text-4xl font-semibold tracking-tight sm:text-5xl">
+                  My Bookings
+                </h1>
+                <p className="mt-4 text-base leading-7 text-slate-400">
+                  Review your tickets and cancel eligible bookings.
+                </p>
+              </div>
+
+              {isLoadingBookings && (
+                <p
+                  className="rounded-2xl border border-white/10 bg-white/[0.04] p-6 text-slate-300"
+                  role="status"
+                >
+                  Loading your bookings...
+                </p>
+              )}
+
+              {bookingsError && (
+                <p
+                  className="rounded-2xl border border-rose-400/20 bg-rose-400/10 p-5 text-rose-200"
+                  role="alert"
+                >
+                  {bookingsError}
+                </p>
+              )}
+
+              {!isLoadingBookings &&
+                !bookingsError &&
+                myBookings.length === 0 && (
+                  <p className="rounded-2xl border border-white/10 bg-white/[0.04] p-6 text-slate-300">
+                    You don&apos;t have any bookings yet.
+                  </p>
+                )}
+
+              {!bookingsError && myBookings.length > 0 && (
+                <ul className="grid gap-5 lg:grid-cols-2">
+                  {myBookings.map((booking) => {
+                    const canCancel =
+                      booking.status === "CONFIRMED" &&
+                      new Date(booking.event.startsAt).getTime() > Date.now();
+
+                    return (
+                      <li
+                        className="rounded-2xl border border-white/10 bg-white/[0.04] p-6"
+                        key={booking.id}
+                      >
+                        <article>
+                          <div className="flex flex-wrap items-start justify-between gap-4">
+                            <div>
+                              <h2 className="text-xl font-semibold tracking-tight">
+                                {booking.event.name}
+                              </h2>
+                              <p className="mt-2 text-sm text-slate-400">
+                                {booking.event.venue}
+                              </p>
+                            </div>
+                            <span
+                              className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                                booking.status === "CONFIRMED"
+                                  ? "bg-emerald-300/10 text-emerald-200"
+                                  : "bg-slate-300/10 text-slate-300"
+                              }`}
+                            >
+                              {booking.status === "CONFIRMED"
+                                ? "Confirmed"
+                                : "Cancelled"}
+                            </span>
+                          </div>
+
+                          <p className="mt-5 text-sm text-slate-300">
+                            {formatEventDate(booking.event.startsAt)}
+                          </p>
+                          <div className="mt-4 flex flex-wrap gap-x-6 gap-y-2 text-sm text-slate-300">
+                            <span>
+                              {booking.tickets}{" "}
+                              {booking.tickets === 1 ? "ticket" : "tickets"}
+                            </span>
+                            <span>{formatPrice(booking.totalPrice)}</span>
+                          </div>
+                          <p className="mt-2 text-xs text-slate-500">
+                            Booked {formatEventDate(booking.bookedAt)}
+                          </p>
+
+                          {canCancel && (
+                            <button
+                              className="mt-5 rounded-lg border border-rose-300/30 px-4 py-2.5 text-sm font-semibold text-rose-200 transition hover:bg-rose-300/10 disabled:cursor-not-allowed disabled:opacity-50"
+                              disabled={Boolean(
+                                cancellationPending[booking.id]
+                              )}
+                              onClick={() => void cancelBooking(booking)}
+                              type="button"
+                            >
+                              {cancellationPending[booking.id]
+                                ? "Cancelling..."
+                                : "Cancel booking"}
+                            </button>
+                          )}
+
+                          {cancellationErrors[booking.id] && (
+                            <p
+                              className="mt-3 text-sm text-rose-300"
+                              role="alert"
+                            >
+                              {cancellationErrors[booking.id]}
+                            </p>
+                          )}
+                        </article>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+          )}
         </div>
       </main>
     );
