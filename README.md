@@ -1,4 +1,10 @@
 # Encore Event Ticket Booking
+![Node.js](https://img.shields.io/badge/Node.js-43853D?logo=nodedotjs&logoColor=white)
+![Express](https://img.shields.io/badge/Express-000000?logo=express&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
+![React](https://img.shields.io/badge/React-20232A?logo=react&logoColor=61DAFB)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white)
+![Prisma](https://img.shields.io/badge/Prisma-2D3748?logo=prisma&logoColor=white)
 
 Encore is a full-stack event ticket booking application built for the
 Incubyte assessment. Customers can discover events, reserve tickets, review
