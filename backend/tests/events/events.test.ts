@@ -68,7 +68,35 @@ beforeAll(async () => {
       eventInput(
         `${eventCodePrefix}PAST`,
         new Date(Date.now() - 24 * 60 * 60 * 1000)
-      )
+      ),
+      eventInput(
+        `${eventCodePrefix}UPDATE`,
+        new Date(Date.now() + 48 * 60 * 60 * 1000)
+      ),
+      eventInput(
+        `${eventCodePrefix}DUPLICATE-TARGET`,
+        new Date(Date.now() + 72 * 60 * 60 * 1000)
+      ),
+      {
+        ...eventInput(
+          `${eventCodePrefix}SEARCH-MATCH`,
+          new Date(Date.now() + 24 * 60 * 60 * 1000)
+        ),
+        name: "Searchable Jazz Evening",
+        venue: "Downtown Hall",
+        category: "music",
+        ticketPrice: "45.00"
+      },
+      {
+        ...eventInput(
+          `${eventCodePrefix}SEARCH-NO-MATCH`,
+          new Date(Date.now() + 24 * 60 * 60 * 1000)
+        ),
+        name: "Searchable Jazz Evening",
+        venue: "Other Hall",
+        category: "music",
+        ticketPrice: "45.00"
+      }
     ]
   });
 });
@@ -159,5 +187,103 @@ describe("Event endpoints", () => {
 
     expect(firstResponse.status).toBe(201);
     expect(duplicateResponse.status).toBe(409);
+  });
+
+  it("requires authentication to search events", async () => {
+    const response = await request(app).get("/api/events/search?name=Jazz");
+
+    expect(response.status).toBe(401);
+  });
+
+  it("searches by name, venue, category, date range, and price range", async () => {
+    const now = new Date();
+    const response = await request(app)
+      .get("/api/events/search")
+      .query({
+        name: "Jazz",
+        venue: "Downtown",
+        category: "music",
+        startDate: now.toISOString(),
+        endDate: new Date(now.getTime() + 2 * 24 * 60 * 60 * 1000).toISOString(),
+        minPrice: 40,
+        maxPrice: 50
+      })
+      .set("Authorization", `Bearer ${userToken}`);
+
+    expect(response.status).toBe(200);
+    expect(response.body.map((event: { eventCode: string }) => event.eventCode))
+      .toEqual([`${eventCodePrefix}SEARCH-MATCH`]);
+  });
+
+  it("denies event updates to regular users", async () => {
+    const event = await prisma.event.findUniqueOrThrow({
+      where: { eventCode: `${eventCodePrefix}UPDATE` }
+    });
+
+    const response = await request(app)
+      .put(`/api/events/${event.id}`)
+      .set("Authorization", `Bearer ${userToken}`)
+      .send(
+        eventInput(
+          `${eventCodePrefix}UPDATE`,
+          new Date(Date.now() + 48 * 60 * 60 * 1000)
+        )
+      );
+
+    expect(response.status).toBe(403);
+  });
+
+  it("allows admins to update an event", async () => {
+    const event = await prisma.event.findUniqueOrThrow({
+      where: { eventCode: `${eventCodePrefix}UPDATE` }
+    });
+
+    const response = await request(app)
+      .put(`/api/events/${event.id}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        ...eventInput(
+          `${eventCodePrefix}UPDATE`,
+          new Date(Date.now() + 48 * 60 * 60 * 1000)
+        ),
+        name: "Updated Test Concert"
+      });
+
+    expect(response.status).toBe(200);
+    expect(response.body.name).toBe("Updated Test Concert");
+  });
+
+  it("rejects updates that reuse another event code", async () => {
+    const event = await prisma.event.findUniqueOrThrow({
+      where: { eventCode: `${eventCodePrefix}UPDATE` }
+    });
+
+    const response = await request(app)
+      .put(`/api/events/${event.id}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send(
+        eventInput(
+          `${eventCodePrefix}DUPLICATE-TARGET`,
+          new Date(Date.now() + 48 * 60 * 60 * 1000)
+        )
+      );
+
+    expect(response.status).toBe(409);
+  });
+
+  it("allows only admins to delete an event", async () => {
+    const event = await prisma.event.findUniqueOrThrow({
+      where: { eventCode: `${eventCodePrefix}DUPLICATE-TARGET` }
+    });
+
+    const userResponse = await request(app)
+      .delete(`/api/events/${event.id}`)
+      .set("Authorization", `Bearer ${userToken}`);
+    const adminResponse = await request(app)
+      .delete(`/api/events/${event.id}`)
+      .set("Authorization", `Bearer ${adminToken}`);
+
+    expect(userResponse.status).toBe(403);
+    expect(adminResponse.status).toBe(204);
   });
 });
