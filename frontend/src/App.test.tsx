@@ -343,6 +343,88 @@ describe("authentication", () => {
     expect(screen.getByRole("button", { name: /event started/i })).toBeDisabled();
   });
 
+  it("loads the user's bookings and cancels an eligible booking", async () => {
+    const user = userEvent.setup();
+    const booking = {
+      id: "booking-1",
+      eventId: "event-jazz",
+      tickets: 2,
+      totalPrice: "90.00",
+      bookedAt: "2026-12-01T10:00:00.000Z",
+      status: "CONFIRMED",
+      event: eventFixture()
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        mockResponse({
+          token: "signed-test-token",
+          tokenType: "Bearer",
+          expiresIn: 3600
+        })
+      )
+      .mockResolvedValueOnce(mockResponse([eventFixture()]))
+      .mockResolvedValueOnce(mockResponse([booking]))
+      .mockResolvedValueOnce(
+        mockResponse({ ...booking, status: "CANCELLED" })
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<App />);
+    await user.type(screen.getByLabelText(/email/i), "sam@example.com");
+    await user.type(screen.getByLabelText(/password/i), "long-password-123");
+    await user.click(screen.getByRole("button", { name: /^sign in$/i }));
+    await screen.findByText("Jazz Under the Stars");
+    await user.click(screen.getByRole("button", { name: /my bookings/i }));
+
+    expect(await screen.findByText("2 tickets")).toBeInTheDocument();
+    expect(screen.getByText("$90.00")).toBeInTheDocument();
+    expect(screen.getByText("Confirmed")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenNthCalledWith(3, "/api/bookings/me", {
+      headers: { Authorization: "Bearer signed-test-token" }
+    });
+
+    await user.click(screen.getByRole("button", { name: /cancel booking/i }));
+
+    expect(await screen.findByText("Cancelled")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/api/bookings/booking-1/cancel",
+      expect.objectContaining({
+        method: "POST",
+        headers: { Authorization: "Bearer signed-test-token" }
+      })
+    );
+  });
+
+  it("shows a clear error if booking history cannot be loaded", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        mockResponse({
+          token: "signed-test-token",
+          tokenType: "Bearer",
+          expiresIn: 3600
+        })
+      )
+      .mockResolvedValueOnce(mockResponse([eventFixture()]))
+      .mockResolvedValueOnce(
+        mockResponse({ error: "Booking history is unavailable" }, 500)
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<App />);
+    await user.type(screen.getByLabelText(/email/i), "sam@example.com");
+    await user.type(screen.getByLabelText(/password/i), "long-password-123");
+    await user.click(screen.getByRole("button", { name: /^sign in$/i }));
+    await screen.findByText("Jazz Under the Stars");
+    await user.click(screen.getByRole("button", { name: /my bookings/i }));
+
+    expect(
+      await screen.findByText(/booking history is unavailable/i)
+    ).toBeInTheDocument();
+  });
+
   it("shows a clear error when authentication is rejected", async () => {
     const user = userEvent.setup();
     vi.stubGlobal(
