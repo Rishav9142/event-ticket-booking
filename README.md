@@ -117,8 +117,8 @@ remaining submission checks.
 
 ## My AI Usage
 
-Claude was my primary AI assistance tool during selected parts of development. I used it for help with event management, the upcoming events dashboard, event search and filtering, ticket booking controls, and writing test cases for authentication and booking history.
+Claude was my primary AI assistance tool during selected parts of development. I used it to help with event management, the upcoming events dashboard, event search and filtering, ticket booking controls, and writing test cases for authentication and booking history.
 I also used GitHub Copilot in VS Code occasionally for smaller coding suggestions and minor development-related assistance.
 
-I reviewed the AI-generated suggestions, made necessary adjustments, and integrated the relevant changes into the project. I also ran tests and validation commands to check the implementation.
-The `prompts/` folder contains selected Claude interactions related to the AI-assisted development tasks.
+AI assistance helped me explore implementation approaches, identify edge cases, and work through problems more efficiently. I reviewed the suggestions, made necessary adjustments, and tested the implementation rather than relying on generated code without verification.
+The `prompts/` folder contains the AI interaction history associated with this project.
