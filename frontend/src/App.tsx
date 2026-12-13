@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 
 type AuthMode = "login" | "register";
 type DashboardView = "events" | "bookings" | "admin";
@@ -189,6 +189,61 @@ function App() {
   const [isUpdatingEvent, setIsUpdatingEvent] = useState(false);
   const [deletingEventId, setDeletingEventId] = useState<string | null>(null);
 
+  useEffect(() => {
+    const token = localStorage.getItem("event-ticket-token");
+    if (!token) return;
+    const sessionToken = token;
+
+    let isMounted = true;
+
+    async function restoreSession() {
+      try {
+        const response = await fetch("/api/events", {
+          headers: { Authorization: `Bearer ${sessionToken}` }
+        });
+        const payload = await readApiPayload(response);
+        if (!Array.isArray(payload) || !payload.every(isEventSummary)) {
+          throw new Error("The server returned an invalid events response.");
+        }
+
+        if (isMounted) {
+          setEvents(payload);
+          setSignedInEmail(
+            localStorage.getItem("event-ticket-email") ?? "your account"
+          );
+          setIsAdmin(hasAdminRoleForDisplay(sessionToken));
+        }
+      } catch (caughtError) {
+        if (!isMounted) return;
+
+        if (
+          caughtError instanceof Error &&
+          (caughtError.message === "Authentication required" ||
+            caughtError.message === "Invalid authentication token" ||
+            caughtError.message === "Invalid or expired token")
+        ) {
+          localStorage.removeItem("event-ticket-token");
+          localStorage.removeItem("event-ticket-email");
+          setError("Your session expired. Please sign in again.");
+          return;
+        }
+
+        setError(
+          caughtError instanceof TypeError
+            ? "Could not restore your session. Please try signing in again."
+            : caughtError instanceof Error
+              ? caughtError.message
+              : "Could not restore your session. Please try signing in again."
+        );
+      }
+    }
+
+    void restoreSession();
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
@@ -225,6 +280,7 @@ function App() {
       }
 
       localStorage.setItem("event-ticket-token", payload.token);
+      localStorage.setItem("event-ticket-email", email);
       setSignedInEmail(email);
       setIsAdmin(hasAdminRoleForDisplay(payload.token));
 
@@ -264,6 +320,7 @@ function App() {
 
   function signOut() {
     localStorage.removeItem("event-ticket-token");
+    localStorage.removeItem("event-ticket-email");
     setSignedInEmail("");
     setIsAdmin(false);
     setActiveView("events");
