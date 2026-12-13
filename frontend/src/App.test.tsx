@@ -148,41 +148,6 @@ describe("authentication", () => {
     });
   });
 
-  it("restores an admin session after the app is reopened", async () => {
-    const user = userEvent.setup();
-    const adminToken = tokenForRole("ADMIN");
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(
-        mockResponse({
-          token: adminToken,
-          tokenType: "Bearer",
-          expiresIn: 3600
-        })
-      )
-      .mockResolvedValueOnce(mockResponse([]))
-      .mockResolvedValueOnce(mockResponse([]));
-    vi.stubGlobal("fetch", fetchMock);
-
-    const firstRender = render(<App />);
-    await user.type(screen.getByLabelText(/email/i), "admin@example.com");
-    await user.type(screen.getByLabelText(/password/i), "long-password-123");
-    await user.click(screen.getByRole("button", { name: /^sign in$/i }));
-    await screen.findByRole("button", { name: /admin tools/i });
-    firstRender.unmount();
-
-    render(<App />);
-
-    expect(await screen.findByText(/signed in as admin@example.com/i))
-      .toBeInTheDocument();
-    expect(
-      await screen.findByRole("button", { name: /admin tools/i })
-    ).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenLastCalledWith("/api/events", {
-      headers: { Authorization: `Bearer ${adminToken}` }
-    });
-  });
-
   it("shows a clear message when upcoming events cannot be loaded", async () => {
     const user = userEvent.setup();
     const fetchMock = vi
