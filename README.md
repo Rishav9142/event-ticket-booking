@@ -3,6 +3,7 @@
 ![Express](https://img.shields.io/badge/Express-000000?logo=express&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
 ![React](https://img.shields.io/badge/React-20232A?logo=react&logoColor=61DAFB)
+![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-06B6D4?style=flat&logo=tailwindcss&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white)
 ![Prisma](https://img.shields.io/badge/Prisma-2D3748?logo=prisma&logoColor=white)
 
@@ -36,7 +37,12 @@ Prerequisites: Node.js, npm, and Docker with Docker Compose.
    npm install
    npx prisma migrate deploy
    npx prisma generate
+   npm run db:seed
    ```
+
+   The seed command adds clearly labelled fictional demo concert listings in
+   Indian cities with INR prices. It is safe to rerun: existing event codes are
+   skipped. The generated dates are future-dated from the time the command runs.
 
 3. Start the API in one terminal:
 

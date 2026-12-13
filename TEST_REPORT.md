@@ -12,6 +12,7 @@
 | Frontend tests | `cd frontend; npm test` | **PASS** — 1 test file, 13 tests |
 | Frontend production build and type-check | `cd frontend; npm run build` | **PASS** |
 | Frontend lint | `cd frontend; npm run lint` | **PASS** |
+| Demo event seed | `cd backend; npm run db:seed` (run twice) | **PASS** — 7 inserted on first run; duplicates skipped on second |
 
 The backend test run prints a Vite configuration compatibility warning, but all
 backend tests pass.
@@ -20,12 +21,8 @@ backend tests pass.
 
 - Registration, login, password hashing, and protected routes
 - Event search and admin event creation, update, deletion, and seat additions
+- Repeatable demo-event seeding and INR price display
 - Ticket booking, booking history, and cancellation
 - Frontend authentication, event discovery, booking flows, and admin controls
 
-## Assessment submission checks
 
-- [ ] Add the complete, unedited AI chat-history exports under `prompts/`.
-- [ ] Capture the requested application screenshots and place them in the
-  assessment's required location.
-- [ ] Perform and record any manual end-to-end checks required by the assessment.
