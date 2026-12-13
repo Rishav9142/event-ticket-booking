@@ -131,6 +131,7 @@ describe("authentication", () => {
     expect(screen.getByText("Jazz Under the Stars")).toBeInTheDocument();
     expect(screen.getByText("Riverside Hall")).toBeInTheDocument();
     expect(screen.getByText("32 seats available")).toBeInTheDocument();
+    expect(screen.getByText("₹45.00")).toBeInTheDocument();
     expect(localStorage.getItem("event-ticket-token")).toBe("signed-test-token");
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/auth/login",
@@ -392,7 +393,7 @@ describe("authentication", () => {
     await user.click(screen.getByRole("button", { name: /my bookings/i }));
 
     expect(await screen.findByText("2 tickets")).toBeInTheDocument();
-    expect(screen.getByText("$90.00")).toBeInTheDocument();
+    expect(screen.getByText("₹90.00")).toBeInTheDocument();
     expect(screen.getByText("Confirmed")).toBeInTheDocument();
     expect(fetchMock).toHaveBeenNthCalledWith(3, "/api/bookings/me", {
       headers: { Authorization: "Bearer signed-test-token" }
